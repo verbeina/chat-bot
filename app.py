@@ -1,139 +1,179 @@
-import re
-import textwrap
+import random
+from dataclasses import dataclass
 from datetime import datetime
+from typing import List
 
 import streamlit as st
 
-# Basic knowledge base with common Windows support topics
-KNOWLEDGE_BASE = [
-    {
-        "pattern": r"(wifi|internet|network)",
-        "title": "Network connectivity",
-        "response": textwrap.dedent(
-            """
-            Let's check your network connection:
-            1) Run **Settings > Network & Internet > Status** to see if Windows detects the connection.
-            2) Try **Windows Network Troubleshooter**: `msdt.exe -id NetworkDiagnosticsWeb`.
-            3) Reset the adapter: open **PowerShell as administrator** and run `netsh winsock reset` then reboot.
-            4) If you're on Wi‑Fi, forget the network and reconnect after toggling Airplane mode off/on.
-            """
-        ),
-    },
-    {
-        "pattern": r"(slow|performance|lag)",
-        "title": "Performance issues",
-        "response": textwrap.dedent(
-            """
-            Here are quick steps to improve performance:
-            - Check **Task Manager > Startup** and disable unneeded startup apps.
-            - Run **Settings > System > Storage > Storage Sense** to clear temp files.
-            - Update GPU and chipset drivers via **Windows Update** or vendor tools.
-            - If the disk is at 100%, toggle **SysMain** service off: `services.msc` > **SysMain** > set *Startup type* to *Manual*.
-            """
-        ),
-    },
-    {
-        "pattern": r"(blue screen|bsod|crash)",
-        "title": "Blue screen / crashes",
-        "response": textwrap.dedent(
-            """
-            Troubleshooting blue screens:
-            - Note the stop code (e.g., *CRITICAL_PROCESS_DIED*).
-            - Boot to **Windows Recovery** > **Startup Settings** > enable **Safe Mode with Networking**.
-            - Remove recent drivers or apps: **Control Panel > Programs**.
-            - Collect diagnostics: run `mdsched.exe` for RAM and `sfc /scannow` in an admin Command Prompt.
-            - Check **Event Viewer > Windows Logs > System** for driver or disk errors.
-            """
-        ),
-    },
-    {
-        "pattern": r"(update|windows update)",
-        "title": "Windows Update",
-        "response": textwrap.dedent(
-            """
-            For update issues:
-            1) Run **Settings > Update & Security > Troubleshoot > Additional troubleshooters > Windows Update**.
-            2) Clear the update cache: in an admin Command Prompt run:
-               - `net stop wuauserv`
-               - `net stop bits`
-               - Delete contents of `C:\\Windows\\SoftwareDistribution\\Download`
-               - `net start wuauserv`
-               - `net start bits`
-            3) Restart and retry **Check for updates**.
-            """
-        ),
-    },
-    {
-        "pattern": r"(password|sign in|login)",
-        "title": "Sign-in problems",
-        "response": textwrap.dedent(
-            """
-            To fix sign-in issues:
-            - If you forgot the PIN, go to **Settings > Accounts > Sign-in options** and choose **I forgot my PIN**.
-            - Use a local account reset disk or Microsoft Account recovery at https://account.live.com/password/reset.
-            - On domain devices, ensure connection to the domain controller (VPN if remote) before signing in.
-            - If the keyboard layout is wrong, press **Win + Space** to switch layouts on the sign-in screen.
-            """
-        ),
-    },
-]
+
+@dataclass(frozen=True)
+class Room:
+    index: int
+    kind: str
+    label: str
+    rooms_seen: int
 
 
-def generate_response(message: str) -> str:
-    """Return a Windows support reply based on keyword matching."""
-    cleaned = message.lower()
-    for item in KNOWLEDGE_BASE:
-        if re.search(item["pattern"], cleaned):
-            return f"**Topic: {item['title']}**\n\n{item['response']}"
+ROOM_ICONS = {
+    "Entry": "🟢",
+    "Labyrinth": "⬜",
+    "Pillar 1": "🟦",
+    "Pillar 2": "🟪",
+    "Pillar 3": "🟥",
+    "Giratina": "⭐",
+}
 
-    fallback = textwrap.dedent(
-        """
-        I couldn't match that to a common Windows support topic. Please share:
-        - What you were doing before the issue started
-        - Any error codes/messages you see
-        - Recent changes (drivers, apps, hardware)
 
-        I can then suggest the most relevant fix or command to run.
-        """
+def build_route(seed: int, min_segment: int, max_segment: int) -> List[Room]:
+    rng = random.Random(seed)
+    segments = [rng.randint(min_segment, max_segment) for _ in range(3)]
+    rooms: List[Room] = []
+
+    def add_room(kind: str, label: str) -> None:
+        rooms.append(
+            Room(
+                index=len(rooms) + 1,
+                kind=kind,
+                label=label,
+                rooms_seen=len(rooms) + 1,
+            )
+        )
+
+    add_room("Entry", "Labyrinth Entrance")
+    for pillar_idx, segment_len in enumerate(segments, start=1):
+        for step in range(segment_len):
+            add_room("Labyrinth", f"Winding Corridor {pillar_idx}.{step + 1}")
+        add_room(f"Pillar {pillar_idx}", f"Pillar Chamber {pillar_idx}")
+    add_room("Labyrinth", "Final Approach")
+    add_room("Giratina", "Giratina's Lair")
+    return rooms
+
+
+def snake_coordinates(total: int, columns: int) -> List[tuple[int, int]]:
+    coords = []
+    rows = (total + columns - 1) // columns
+    for row in range(rows):
+        for col in range(columns):
+            actual_col = col if row % 2 == 0 else columns - 1 - col
+            coords.append((row, actual_col))
+    return coords[:total]
+
+
+def render_grid(rooms: List[Room], current_index: int, columns: int) -> str:
+    total = len(rooms)
+    coords = snake_coordinates(total, columns)
+    rows = (total + columns - 1) // columns
+    grid = [["·" for _ in range(columns)] for _ in range(rows)]
+
+    for idx, room in enumerate(rooms[: current_index + 1]):
+        row, col = coords[idx]
+        icon = ROOM_ICONS.get(room.kind, "⬜")
+        grid[row][col] = icon
+
+    lines = [" ".join(row) for row in grid]
+    return "\n".join(lines)
+
+
+def pillar_summary(rooms: List[Room], current_index: int) -> List[Room]:
+    return [
+        room
+        for room in rooms[: current_index + 1]
+        if room.kind.startswith("Pillar")
+    ]
+
+
+def render_app() -> None:
+    st.set_page_config(page_title="Pokémon Labyrinth Dungeon Simulator", layout="wide")
+    st.title("Pokémon Platinum Labyrinth Dungeon Simulator")
+    st.write(
+        "Use this simulator during your session to visualize the randomized path through the "
+        "Pokémon Diamond/Pearl/Platinum labyrinth. After three pillar rooms, Giratina awaits."
     )
-    return fallback
-
-
-def render_chat():
-    st.title("Windows Support Assistant")
-    st.write("Get quick troubleshooting steps for common Windows issues.")
 
     with st.sidebar:
-        st.header("Tips")
-        st.markdown(
-            """
-            - Be specific about the device, version (e.g., Windows 10/11), and recent changes.
-            - Describe the exact error code if available.
-            - You can paste commands; the assistant will explain what they do before you run them.
-            """
+        st.header("Generator settings")
+        seed = st.number_input("Seed", value=117, min_value=1, step=1)
+        min_segment = st.slider("Minimum rooms between pillars", 1, 6, 3)
+        max_segment = st.slider("Maximum rooms between pillars", 4, 10, 7)
+        columns = st.slider("Grid columns", 4, 8, 6)
+        if st.button("Generate new labyrinth"):
+            st.session_state.route = build_route(seed, min_segment, max_segment)
+            st.session_state.current_index = 0
+
+    if "route" not in st.session_state:
+        st.session_state.route = build_route(seed, min_segment, max_segment)
+    if "current_index" not in st.session_state:
+        st.session_state.current_index = 0
+
+    rooms = st.session_state.route
+    current_index = st.session_state.current_index
+    current_index = max(0, min(current_index, len(rooms) - 1))
+    st.session_state.current_index = current_index
+
+    col1, col2, col3, col4 = st.columns(4)
+    rooms_seen = rooms[current_index].rooms_seen
+    pillars_found = len(pillar_summary(rooms, current_index))
+
+    with col1:
+        st.metric("Rooms visited", rooms_seen)
+    with col2:
+        st.metric("Pillars discovered", f"{pillars_found}/3")
+    with col3:
+        st.metric("Level boost", f"+{pillars_found * 10}")
+    with col4:
+        st.metric("Current room", rooms[current_index].label)
+
+    if rooms_seen > 30:
+        st.error(
+            "You exceeded 30 rooms. The labyrinth resets you to the entrance! "
+            "Regenerate a shorter path."
         )
-        st.caption("Responses are guidance only. Always verify commands before running.")
 
-    if "messages" not in st.session_state:
-        st.session_state.messages = []
+    grid = render_grid(rooms, current_index, columns)
+    st.subheader("Labyrinth map")
+    st.code(grid)
+    st.caption(
+        "Legend: Entry 🟢 | Labyrinth ⬜ | Pillar 1 🟦 | Pillar 2 🟪 | Pillar 3 🟥 | Giratina ⭐"
+    )
 
-    for msg in st.session_state.messages:
-        with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
+    control_col1, control_col2, control_col3, control_col4 = st.columns(4)
+    with control_col1:
+        if st.button("Step forward") and current_index < len(rooms) - 1:
+            st.session_state.current_index += 1
+            st.experimental_rerun()
+    with control_col2:
+        if st.button("Step back") and current_index > 0:
+            st.session_state.current_index -= 1
+            st.experimental_rerun()
+    with control_col3:
+        if st.button("Jump to Giratina"):
+            st.session_state.current_index = len(rooms) - 1
+            st.experimental_rerun()
+    with control_col4:
+        if st.button("Reset to entrance"):
+            st.session_state.current_index = 0
+            st.experimental_rerun()
 
-    user_input = st.chat_input("Describe your Windows issue...")
-    if user_input:
-        st.session_state.messages.append({"role": "user", "content": user_input})
-        with st.chat_message("user"):
-            st.markdown(user_input)
+    st.subheader("Pillar readings")
+    if pillars_found == 0:
+        st.info("No pillars visited yet. Explore to reveal the pillar inscriptions.")
+    else:
+        for room in pillar_summary(rooms, current_index):
+            st.write(
+                f"**{room.label}** — Inscription numbers: "
+                f"({room.kind.split()[-1]}, {room.rooms_seen})"
+            )
 
-        response = generate_response(user_input)
-        st.session_state.messages.append({"role": "assistant", "content": response})
-        with st.chat_message("assistant"):
-            st.markdown(response)
-
+    st.subheader("Session notes")
+    st.markdown(
+        """
+        - After the third pillar, the next room is Giratina's chamber.
+        - If the party wanders into more than 30 rooms, the labyrinth returns them to the entrance.
+        - Each pillar raises the challenge level by 10.
+        """
+    )
     st.caption(f"Session started at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
 
 
 if __name__ == "__main__":
-    render_chat()
+    render_app()
